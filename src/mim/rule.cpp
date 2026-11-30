@@ -29,7 +29,7 @@ const Def* Rule::fire(const Def* arg) const {
     // Fresh Hole%s per match, since Check::match resolves them for good.
     auto all = fe::Vector<Hole*>();
     auto ops = reduce(holes(w, meta(), all));
-    if (!Check::match(ops[0], arg) || !std::ranges::all_of(all, [](Hole* hole) { return hole->is_set(); }))
+    if (!Check::match(ops[0], arg, all) || !std::ranges::all_of(all, [](Hole* hole) { return hole->is_set(); }))
         return nullptr;
     return ops[1]->zonk() == w.lit_tt() ? ops[2]->zonk() : nullptr;
 }

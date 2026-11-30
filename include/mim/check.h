@@ -100,12 +100,13 @@ public:
 
     static bool test_alpha(const Def* d1, const Def* d2) { return alpha<T>(d1, d2); }
 
-    /// Like alpha in Mode::C, but two *free* but *different* Var%s are **not** α-equivalent.
-    /// So it matches @p ptrn against @p term by resolving the Hole%s in @p ptrn.
-    static bool match(const Def* ptrn, const Def* term) {
+    /// Like alpha in Mode::C, but only resolves the Hole%s @p own of @p ptrn, so no Hole of @p term gets inferred.
+    /// Also, two *free* but *different* Var%s are **not** α-equivalent.
+    static bool match(const Def* ptrn, const Def* term, fe::View<Hole*> own) {
         if (ptrn == term) return true;
         auto checker   = Check(ptrn->world());
-        checker.rigid_ = true;
+        checker.match_ = true;
+        checker.own_   = own;
         if (!checker.alpha_<C>(ptrn, term)) return false;
         checker.commit();
         return true;
@@ -170,8 +171,11 @@ private:
     using Binders = MutMap<const Def*>;
     std::pair<Binders::iterator, bool> bind(Def* mut, const Def* d);
 
+    bool resolves(Hole* hole) const { return !match_ || std::ranges::contains(own_, hole); }
+
     World& world_;
-    bool rigid_ = false;
+    bool match_ = false;
+    fe::View<Hole*> own_;
     Binders binders_;
     Vars bound_; ///< Var%s of all binders_; these are the Var%s subject to renaming.
     std::array<ankerl::unordered_dense::set<u64>, 2> memo_;

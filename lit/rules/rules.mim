@@ -6,6 +6,7 @@ rule same (a: Nat): (a, a) => a;
 rule pick (a b: Nat): (a, b) when core.ncmp.g (a, b) => a;
 rule closed: (23, 42) => 42;
 rule mid (a b c: Nat): (a, (b, c)) => b;
+rule twice (a: Nat): (a, a) => a;
 
 extern lam nonlinear (x: Nat): Nat = same ▷ (x, x);
 extern lam differ (x y: Nat): Nat = same ▷ (x, y);
@@ -14,6 +15,8 @@ extern lam fails (): Nat = pick ▷ (1, 3);
 extern lam lit (): Nat = closed ▷ (23, 42);
 extern lam inline (x: Nat): Nat = (rl (): (x, 3) => 4) ▷ (x, 3);
 extern lam eta (x: Nat, p: [Nat, Nat]): Nat = mid ▷ (x, p);
+// The rule must not infer the program's Hole as `x` to fire.
+extern lam hole (x: Nat): Nat = twice ▷ (x, ?);
 
 // CHECK-LABEL: extern lam differ
 // CHECK-NEXT:  (rl (a: Nat): ‹2; a› => a) ▷ {{.*}};
@@ -24,6 +27,8 @@ extern lam eta (x: Nat, p: [Nat, Nat]): Nat = mid ▷ (x, p);
 // CHECK-NEXT:  (rl {{.*}} when core.ncmp.Gle {{.*}}) ▷ (1, 3);
 // CHECK-LABEL: extern lam holds (): Nat =
 // CHECK-NEXT:  7;
+// CHECK-LABEL: extern lam hole ({{.*}}: Nat): Nat =
+// CHECK-NEXT:  (rl {{.*}}) ▷ ({{.*}}, ?);
 // CHECK-LABEL: extern lam inline ({{.*}}: Nat): Nat =
 // CHECK-NEXT:  4;
 // CHECK-LABEL: extern lam lit (): Nat =

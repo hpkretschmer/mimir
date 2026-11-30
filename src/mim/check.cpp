@@ -259,8 +259,10 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
         auto h2 = d2->isa_mut<Hole>();
 
         if constexpr (mode == C) {
-            if (h1) return check(h1, d2);
-            if (h2) return check(h2, d1);
+            if (h1 && resolves(h1)) return check(h1, d2);
+            if (h2 && resolves(h2)) return check(h2, d1);
+            // A Hole of the term in Check::match stays unresolved.
+            if (h1 || h2) return fail<C>();
         } else if (h1 || h2) // mode == Test and h1 or h2 is an unresolved Hole
             return fail<T>();
 
@@ -287,12 +289,12 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
         if constexpr (mode == C) {
             // Only a statically known rank on the *other* side pins it down; two dynamic ranks unify
             // their shapes structurally further below.
-            if (auto rank = isa_flex_rank(d1); rank && known_rank(d2)) {
+            if (auto rank = isa_flex_rank(d1); rank && resolves(rank) && known_rank(d2)) {
                 if (!check_rank(d1->as<Seq>(), rank, d2)) return fail<C>();
                 todo = true;
                 continue;
             }
-            if (auto rank = isa_flex_rank(d2); rank && known_rank(d1)) {
+            if (auto rank = isa_flex_rank(d2); rank && resolves(rank) && known_rank(d1)) {
                 if (!check_rank(d2->as<Seq>(), rank, d1)) return fail<C>();
                 todo = true;
                 continue;
@@ -339,7 +341,7 @@ bool Check::alpha_impl_(const Def* d1, const Def* d2) {
         if (auto i = binders_.find(var1->binder()); i != binders_.end()) return i->second == var2->binder();
         if (binders_.contains(var2->binder())) return fail<mode>(); // var2 is bound
         // both var1 and var2 are free: OK, when they are the same or in Check mode
-        return var1 == var2 || (mode == C && !rigid_);
+        return var1 == var2 || (mode == C && !match_);
     }
 
     for (size_t i = 0, e = d1->num_ops(); i != e; ++i)

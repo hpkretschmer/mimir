@@ -1,14 +1,29 @@
 // RUN: %mim %s -o - | %FileCheck %s
 
 axm size: {T: *} → T → Nat;
+axm len: {n: Nat} → «n; I8» → Nat;
+axm only: {T: *} → T → Nat;
+axm Box: Nat → *;
+axm pair: {T: *} → T → Nat;
 
 // Once `T` and `U` are bound, the implicit argument `[T, U]` is `«2; Nat»` for two `Nat`s.
-rule pair (T U: *, x: T, y: U): size (x, y) => 0;
+rule sized (T U: *, x: T, y: U): size (x, y) => 0;
+// `«1; I8»` is `I8`, whether the callee binds `n` or nothing else does.
+rule count (n: Nat, s: «n; I8»): len s => n;
+rule lost (n: Nat, s: «n; I8»): only s => n;
+// The type of `x` collapsed, so `y`'s type has to bind `n` and `m` first.
+rule boxes (n m: Nat, x: «n; Box m», y: «m; Box n»): pair (x, y) => 0;
 
-extern lam hetero (a: Nat, b: Bool): Nat = pair ▷ size (a, b);
-extern lam homo (a b: Nat): Nat = pair ▷ size (a, b);
+extern lam hetero (a: Nat, b: Bool): Nat = sized ▷ size (a, b);
+extern lam homo (a b: Nat): Nat = sized ▷ size (a, b);
+extern lam one (): Nat = count ▷ len "m";
+extern lam two (): Nat = count ▷ len "mm";
+extern lam one_only (): Nat = lost ▷ only "m";
+extern lam collapsed (a: Box 2, b: «2; Box 1»): Nat = boxes ▷ pair (a, b);
 
-// CHECK-LABEL: extern lam hetero ({{.*}}): Nat =
-// CHECK-NEXT:  0;
-// CHECK-LABEL: extern lam homo ({{.*}}): Nat =
-// CHECK-NEXT:  0;
+// CHECK-DAG: extern lam collapsed ({{.*}}): Nat ={{[[:space:]]+}}0;
+// CHECK-DAG: extern lam hetero ({{.*}}): Nat ={{[[:space:]]+}}0;
+// CHECK-DAG: extern lam homo ({{.*}}): Nat ={{[[:space:]]+}}0;
+// CHECK-DAG: extern lam one (): Nat ={{[[:space:]]+}}1;
+// CHECK-DAG: extern lam one_only (): Nat ={{[[:space:]]+}}1;
+// CHECK-DAG: extern lam two (): Nat ={{[[:space:]]+}}2;

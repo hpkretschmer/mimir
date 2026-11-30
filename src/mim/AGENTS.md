@@ -27,8 +27,8 @@ Plugin-specific notes live in `plug/AGENTS.md` and below; phase-specific ones in
   `rule I (dom)* (meta): …` is sugar for `anx lam I (dom)* = rl (meta): …`: the curried Lams make a family that whoever uses it instantiates; their parameters are never matched.
 - Meta variables never occur in a `Rho`, so the type of `r ▷ x` does not depend on the match; the frontend rejects a rule whose type mentions one, which importing it would otherwise recurse on.
 - Patterns are normalized like any term (`a + a` becomes `2 * a`), which is also how they match normalized programs.
-- A tuple pattern matches a non-tuple term by its projections, since a tuple of metas is often η-collapsed in the term (`core.wrap.add m x` for a Var `x`).
-- A sub-pattern whose meta variables are all bound is instantiated and compared by pointer, since it may normalize to another shape (`[T, U]` to `«2; Nat»`); the matcher binds through ops before types and an App's arg before its callee to get there early.
+- `Rule::fire` replaces the meta variables by fresh Hole%s and unifies the lhs with the term by `Check::match`, which is `Check`'s inference except that different free Var%s stay distinct.
+  So matching inverts the collapses of normalization as inference does: `«n; I8»` matches `I8` with `n := 1`, and `[T, U]` matches `«2; Nat»` by its projections.
 - The Rule of `rule I …` carries the sym `I`, so every instance of the family keeps that name.
 
 ## Analysis and RWPhase (`phase.cpp`)

@@ -100,6 +100,17 @@ public:
 
     static bool test_alpha(const Def* d1, const Def* d2) { return alpha<T>(d1, d2); }
 
+    /// Like alpha in Mode::C, but two *free* but *different* Var%s are **not** α-equivalent.
+    /// So it matches @p ptrn against @p term by resolving the Hole%s in @p ptrn.
+    static bool match(const Def* ptrn, const Def* term) {
+        if (ptrn == term) return true;
+        auto checker   = Check(ptrn->world());
+        checker.rigid_ = true;
+        if (!checker.alpha_<C>(ptrn, term)) return false;
+        checker.commit();
+        return true;
+    }
+
     /// Can @p value be assigned to sth of @p type?
     /// @note This is different from `equiv(type, value->type())` since @p type may be dependent.
     [[nodiscard]] static const Def* coerce(const Def* type, const Def* value) {
@@ -160,6 +171,7 @@ private:
     std::pair<Binders::iterator, bool> bind(Def* mut, const Def* d);
 
     World& world_;
+    bool rigid_ = false;
     Binders binders_;
     Vars bound_; ///< Var%s of all binders_; these are the Var%s subject to renaming.
     std::array<ankerl::unordered_dense::set<u64>, 2> memo_;

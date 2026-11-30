@@ -420,6 +420,7 @@ bool Check::check(const Seq* seq1, const Seq* seq2) {
 }
 
 // alpha(«1; body», def) -> alpha(body, def);
+// TODO in Check::match, a mutable Seq may be the term's, which this rewires
 bool Check::check1(const Seq* seq, const Def* def) {
     auto body = seq->reduce(world().lit_idx_1_0()); // try to get rid of var inside of body
     if (!alpha_<C>(body, def)) return fail<C>();

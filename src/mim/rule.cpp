@@ -27,6 +27,8 @@ const Def* Rule::fire(const Def* arg) const {
     if (!var) return lhs() == arg && guard() == w.lit_tt() ? rhs() : nullptr;
 
     // Fresh Hole%s per match, since Check::match resolves them for good.
+    // TODO each attempt leaves the instance of the lhs behind until Cleanup
+    // TODO `«n; P»` against an Arr also matches with `n := 1`, which Check never tries, as it does not backtrack
     auto all = fe::Vector<Hole*>();
     auto ops = reduce(holes(w, meta(), all));
     if (!Check::match(ops[0], arg, all) || !std::ranges::all_of(all, [](Hole* hole) { return hole->is_set(); }))

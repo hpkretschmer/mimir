@@ -11,8 +11,8 @@ namespace {
 const Def* holes(World& w, const Def* type, fe::Vector<Hole*>& all) {
     if (auto n = Lit::isa(type->arity()); n && *n > 1 && (type->isa<Sigma>() || type->isa<Arr>())) {
         auto ops = DefVec();
-        for (size_t i = 0; i != *n; ++i)
-            ops.emplace_back(holes(w, w.component(type, ops, *n, i), all));
+        for (size_t i = 0, e = size_t(*n); i != e; ++i)
+            ops.emplace_back(holes(w, w.component(type, ops, e, i), all));
         return w.tuple(type, ops);
     }
     return all.emplace_back(w.mut_hole(type));

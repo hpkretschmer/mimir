@@ -25,29 +25,34 @@ norm normalize_fst (a b: Nat): fst (a, b) => a;
 axm snd: [Nat, Nat] → Nat, normalize_snd;
 norm normalize_snd (a b: Nat): snd (b, a) => a;
 
+// Like Rule::fire, the Check half unifies the lhs with a Hole per meta variable.
 // CHECK:       /// `norm normalize_fam (T: *, x: T): fam.a x => x`
-// CHECK-NEXT:  inline const Def* normalize_fam_0(
+// CHECK-NEXT:  inline const Def* normalize_fam_0_holes(
+// CHECK:       {{\[\[maybe_unused\]\]}} const Def* T_ = own[0] = w.mut_hole(w.type<0>()); // `T`
+// CHECK-NEXT:  {{\[\[maybe_unused\]\]}} const Def* x_ = own[1] = w.mut_hole(T_); // `x`
+// CHECK-NEXT:  if (!Check::match({x_, w.app(w.annex(plug::normgen::fam::a), T_), T_}, {arg, callee, type}, own)) return nullptr;
+
 // The arg binds `x` and through its type `T`, so the callee is built rather than taken apart.
+// A mismatch falls back to Check only if Check might still unify, e.g. for a tuple.
+// CHECK:       template<bool Fallback>
+// CHECK-NEXT:  inline const Def* normalize_fam_0(
 // CHECK:       {{\[\[maybe_unused\]\]}} auto x_ = arg; // binds `x`
 // CHECK-NEXT:  // the type of `x`: T
 // CHECK-NEXT:  {{\[\[maybe_unused\]\]}} auto T_ = x_->type(); // binds `T`
 // CHECK-NEXT:  // the type of `T`:
-// CHECK-NEXT:  if (T_->type() != w.type<0>()) return nullptr;
-// CHECK-NEXT:  if (callee != w.app(w.annex(plug::normgen::fam::a), T_)) return nullptr; // `normgen.fam.a @ T`, built from what is bound
+// CHECK-NEXT:  if (T_->type() != w.type<0>()) return Fallback && (norm_soft(T_->type())) ? normalize_fam_0_holes(type, callee, arg) : nullptr;
+// CHECK-NEXT:  if (callee != w.app(w.annex(plug::normgen::fam::a), T_)) return Fallback && (norm_soft(callee)) ? normalize_fam_0_holes(type, callee, arg) : nullptr; // `normgen.fam.a @ T`, built from what is bound
 // CHECK-NEXT:  // the type of the whole application: T
-// CHECK-NEXT:  if (type != T_) return nullptr;
+// CHECK-NEXT:  if (type != T_) return Fallback && (norm_soft(type) || norm_soft(T_)) ? normalize_fam_0_holes(type, callee, arg) : nullptr;
 // CHECK-NEXT:  return x_; // the right-hand side: `x`
-
-// Like Rule::fire, the registered normalizer unifies the lhs with a Hole per meta variable.
-// CHECK-LABEL: inline const Def* normalize_fam_0_holes(
-// CHECK:       {{\[\[maybe_unused\]\]}} const Def* T_ = own[0] = w.mut_hole(w.type<0>()); // `T`
-// CHECK-NEXT:  {{\[\[maybe_unused\]\]}} const Def* x_ = own[1] = w.mut_hole(T_); // `x`
-// CHECK-NEXT:  if (!Check::match({x_, w.app(w.annex(plug::normgen::fam::a), T_), T_}, {arg, callee, type}, own)) return nullptr;
 
 // CHECK-LABEL: inline const Def* normalize_fam_1(
 // CHECK:       return w.app(w.app(w.annex(plug::normgen::fam::a), T_), x_);
 
 // CHECK-LABEL: inline const Def* normalize_fam_match(
+// CHECK:       if (auto res = normalize_fam_0<false>(type, callee, arg)) return res;
+// CHECK-LABEL: inline const Def* normalize_fam_check(
+// CHECK:       if (auto res = normalize_fam_0_holes(type, callee, arg)) return res;
 // CHECK:       template<plug::normgen::fam id>
 // CHECK-NEXT:  inline const Def* normalize_fam(
 // CHECK-NEXT:  #ifdef MIM_ENABLE_CHECKS
@@ -56,25 +61,27 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 // CHECK-NEXT:  struct Leave { ~Leave() { --depth; } } leave;
 // CHECK-NEXT:  ++depth;
 // CHECK-NEXT:  #endif
-// CHECK-NEXT:  if (norm_structural()) return normalize_fam_match<id>(type, callee, arg);
+// CHECK-NEXT:  if (norm_matcher() == 1) return normalize_fam_match<id>(type, callee, arg);
+// CHECK-NEXT:  if (norm_matcher() == 2) return normalize_fam_check<id>(type, callee, arg);
 // CHECK-NEXT:  if constexpr (id == plug::normgen::fam::a)
-// CHECK-NEXT:  if (auto res = normalize_fam_0_holes(type, callee, arg)) return res;
+// CHECK-NEXT:  if (auto res = normalize_fam_0<true>(type, callee, arg)) return res;
 // CHECK-NEXT:  if constexpr (id == plug::normgen::fam::b)
-// CHECK-NEXT:  if (auto res = normalize_fam_1_holes(type, callee, arg)) return res;
+// CHECK-NEXT:  if (auto res = normalize_fam_1<true>(type, callee, arg)) return res;
 // CHECK-NEXT:  return nullptr;
 
 // The rule over a nominal type requires the Name, whose Nom it finds through its annex.
 // CHECK-LABEL: inline const Def* normalize_unwrap_0(
 // CHECK:       auto d0 = arg; // match `x inj normgen.Meter`
-// CHECK-NEXT:  if (d0->node() != Node::Name || d0->flags() != 0x0_u128 || d0->num_ops() != 1) return nullptr;
+// CHECK-NEXT:  if (d0->node() != Node::Name || d0->flags() != 0x0_u128 || d0->num_ops() != 1) return Fallback && (norm_soft(d0))
 // CHECK-NEXT:  {{\[\[maybe_unused\]\]}} auto x_ = d0->op(0);
 // CHECK-NEXT:  // the type of `x`:
-// CHECK-NEXT:  if (x_->type() != w.type_nat()) return nullptr;
+// CHECK-NEXT:  if (x_->type() != w.type_nat()) return Fallback
 // CHECK-NEXT:  // the type of `x inj normgen.Meter`: normgen.Meter
-// CHECK-NEXT:  if (d0->type() != w.nom(w.annex<plug::normgen::Meter>()->flags(), w.type_nat())) return nullptr;
+// CHECK-NEXT:  if (d0->type() != w.nom(w.annex<plug::normgen::Meter>()->flags(), w.type_nat())) return Fallback
 
-// Its erased twin matches the bare value.
+// Its erased twin matches the bare value; it has no Check half, as a retyped Axm differs from its annex.
 // CHECK:       /// with nominal types erased, for after NomErasure
+// CHECK-NEXT:  template<bool Fallback>
 // CHECK-NEXT:  inline const Def* normalize_unwrap_1(
 // CHECK:       {{\[\[maybe_unused\]\]}} auto x_ = arg;
 // CHECK-NEXT:  // the type of `x`:
@@ -84,14 +91,15 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 // CHECK-LABEL: inline const Def* normalize_unwrap(
 // CHECK-SAME:  // generated from the `norm` rules `normalize_unwrap` in normgen.mim
 // CHECK:       #endif
-// CHECK-NEXT:  if (norm_structural()) return normalize_unwrap_match(type, callee, arg);
-// A retyped Axm differs from its annex, so the erased twin keeps the structural matcher.
-// CHECK-NEXT:  if (auto res = normalize_unwrap_0_holes(type, callee, arg)) return res;
-// CHECK-NEXT:  if (auto res = normalize_unwrap_1(type, callee, arg)) return res;
+// CHECK-NEXT:  if (norm_matcher() == 1) return normalize_unwrap_match(type, callee, arg);
+// CHECK-NEXT:  if (norm_matcher() == 2) return normalize_unwrap_check(type, callee, arg);
+// CHECK-NEXT:  if (auto res = normalize_unwrap_0<true>(type, callee, arg)) return res;
+// CHECK-NEXT:  if (auto res = normalize_unwrap_1<true>(type, callee, arg)) return res;
 // CHECK-NEXT:  return nullptr;
 
 // In the erased twin, the retyped `peek` is matched by its flags, but `[Tok, T]` is built, so it matches `«2; Tok»`.
 // CHECK:       /// with nominal types erased, for after NomErasure
+// CHECK-NEXT:  template<bool Fallback>
 // CHECK-NEXT:  inline const Def* normalize_peek_1(
 // CHECK:       if (auto axm = d1->as<App>()->callee()->isa<Axm>(); !axm || axm->flags() != w.annex<plug::normgen::peek>()->flags()) return nullptr;
 // CHECK:       if (type != w.sigma({w.annex<plug::normgen::Tok>(), T_})) return nullptr;
@@ -104,17 +112,17 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 // CHECK-LABEL: inline const Def* normalize_fst_0(
 // CHECK:       {{\[\[maybe_unused\]\]}} auto v_ = arg; // binds `v`
 // CHECK-NEXT:  // the type of `v`: «2; Nat»
-// CHECK-NEXT:  if (v_->type() != w.arr(Shape(w.lit(w.type_nat(), 2_u128)), w.type_nat())) return nullptr;
+// CHECK-NEXT:  if (v_->type() != w.arr(Shape(w.lit(w.type_nat(), 2_u128)), w.type_nat())) return Fallback ? normalize_fst_0_holes(type, callee, arg) : nullptr;
 // CHECK:       return v_->proj(2, 0);
 
 // A tuple pattern decomposes any value of its arity through projections.
 // CHECK-LABEL: inline const Def* normalize_snd_0(
 // CHECK:       auto d0 = arg; // match `(b, a)`
-// CHECK-NEXT:  if (Lit::isa(d0->arity()) != 2_n) return nullptr; // 2 elements, matched by projections
+// CHECK-NEXT:  if (Lit::isa(d0->arity()) != 2_n) return Fallback ? normalize_snd_0_holes(type, callee, arg) : nullptr; // 2 elements, matched by projections
 // CHECK-NEXT:  {{\[\[maybe_unused\]\]}} auto b_ = d0->proj(2, 0);
 // CHECK-NEXT:  // the type of `b`:
-// CHECK-NEXT:  if (b_->type() != w.type_nat()) return nullptr;
+// CHECK-NEXT:  if (b_->type() != w.type_nat()) return Fallback
 // CHECK-NEXT:  {{\[\[maybe_unused\]\]}} auto a_ = d0->proj(2, 1);
 // CHECK-NEXT:  // the type of `a`:
-// CHECK-NEXT:  if (a_->type() != w.type_nat()) return nullptr;
+// CHECK-NEXT:  if (a_->type() != w.type_nat()) return Fallback
 // CHECK:       return a_;

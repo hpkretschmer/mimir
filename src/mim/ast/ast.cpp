@@ -112,15 +112,21 @@ void AST::bootstrap(Sym plugin, std::ostream& h, std::ostream& norm_h) {
         std::println(norm_h, "#include <mim/plug/{}/autogen.h>", plugin);
         for (const auto& target : targets)
             std::println(norm_h, "#include <mim/plug/{}/autogen.h>", target);
-        std::println(norm_h, "\n#ifndef MIM_NORM_STRUCTURAL_DEFINED");
-        std::println(norm_h, "#define MIM_NORM_STRUCTURAL_DEFINED");
+        std::println(norm_h, "\n#ifndef MIM_NORM_MATCHER_DEFINED");
+        std::println(norm_h, "#define MIM_NORM_MATCHER_DEFINED");
         std::println(norm_h, "#include <cstdlib>");
         std::println(norm_h, "namespace mim {{");
-        std::println(norm_h,
-                     "// Experiment: `MIM_NORM_STRUCTURAL=1` selects the structural matcher over Check::match.");
-        std::println(norm_h, "inline bool norm_structural() {{");
-        std::println(norm_h, "    static const bool res = std::getenv(\"MIM_NORM_STRUCTURAL\");");
+        std::println(norm_h, "// Experiment: `MIM_NORM_MATCHER=structural` or `check` selects one half of the hybrid.");
+        std::println(norm_h, "inline int norm_matcher() {{");
+        std::println(norm_h, "    static const int res = [] {{");
+        std::println(norm_h, "        auto env = std::getenv(\"MIM_NORM_MATCHER\");");
+        std::println(norm_h, "        return !env ? 0 : std::string_view(env) == \"structural\" ? 1 : 2;");
+        std::println(norm_h, "    }}();");
         std::println(norm_h, "    return res;");
+        std::println(norm_h, "}}");
+        std::println(norm_h, "/// Whether Check might unify @p def where a pointer or node comparison fails.");
+        std::println(norm_h, "inline bool norm_soft(const Def* def) {{");
+        std::println(norm_h, "    return def->isa_mut() || def->isa<Prod>() || def->isa<Seq>();");
         std::println(norm_h, "}}");
         std::println(norm_h, "}} // namespace mim");
         std::println(norm_h, "#endif");

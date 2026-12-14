@@ -54,12 +54,16 @@ public:
         if (family
             && (family->subs.empty() || std::ranges::any_of(heads, [&](const Head& h) { return h.annex != family; })))
             family = nullptr;
-        // The registered normalizer matches by Check; `_match` is the structural matcher, kept for comparison.
-        emit_dispatch(os, norm + "_match", name, rules, heads, family, false);
-        emit_dispatch(os, norm, name, rules, heads, family, true);
+        // The registered normalizer is the hybrid; `_match` and `_check` are its halves, kept for comparison.
+        emit_dispatch(os, norm + "_match", name, rules, heads, family, Matcher::Structural);
+        emit_dispatch(os, norm + "_check", name, rules, heads, family, Matcher::Check);
+        emit_dispatch(os, norm, name, rules, heads, family, Matcher::Hybrid);
     }
 
 private:
+    /// Like `norm_matcher` in the generated header.
+    enum class Matcher { Hybrid, Structural, Check };
+
     struct Head {
         const AnnexInfo* annex = nullptr;
         sub_t sub              = 0;
@@ -72,7 +76,7 @@ private:
                        const std::vector<const LetDecl*>& rules,
                        const std::vector<Head>& heads,
                        const AnnexInfo* family,
-                       bool holes) {
+                       Matcher matcher) {
         if (family) std::println(os, "template<{} id>", tag_name(*family));
         std::println(os,
                      "inline const Def* {}([[maybe_unused]] const Def* type, [[maybe_unused]] const Def* callee, "
@@ -87,12 +91,17 @@ private:
         std::println(os, "    struct Leave {{ ~Leave() {{ --depth; }} }} leave;");
         std::println(os, "    ++depth;");
         std::println(os, "#endif");
-        if (holes)
-            std::println(os, "    if (norm_structural()) return {}_match{}(type, callee, arg);", norm,
-                         family ? "<id>" : "");
+        auto tmpl = family ? "<id>" : "";
+        if (matcher == Matcher::Hybrid) {
+            std::println(os, "    if (norm_matcher() == 1) return {}_match{}(type, callee, arg);", norm, tmpl);
+            std::println(os, "    if (norm_matcher() == 2) return {}_check{}(type, callee, arg);", norm, tmpl);
+        }
         for (size_t i = 0, e = heads.size(); i != e; ++i) {
-            auto call = std::format("if (auto res = {}_{}{}(type, callee, arg)) return res;", cpp_id(name), i,
-                                    holes && heads[i].holes ? "_holes" : "");
+            auto fn   = std::format("{}_{}", cpp_id(name), i);
+            auto call = std::format("if (auto res = {}(type, callee, arg)) return res;",
+                                    matcher == Matcher::Check && heads[i].holes ? fn + "_holes"
+                                    : matcher == Matcher::Hybrid                ? fn + "<true>"
+                                                                                : fn + "<false>");
             if (family && heads[i].annex == family)
                 std::println(os, "    if constexpr (id == {})\n        {}", sub_name(*family, heads[i].sub), call);
             else
@@ -135,6 +144,11 @@ private:
         }
 
         auto app = lhs->as<App>();
+        // A phase that retypes an Axm keeps its flags but not its type, which Check compares.
+        auto holes = eraser ? std::nullopt : emit_holes(fn, rule, app, expr);
+        fallback_  = holes ? std::format("{}_holes(type, callee, arg)", fn) : std::string();
+        bound_.clear();
+        body_.str("");
         push(app->arg(), "arg");
         push(app->callee(), "callee");
         match();
@@ -150,6 +164,9 @@ private:
         expr->stream_body(tab, src);
         std::println(os, "/// `norm {}{}`", name, src.str());
         if (eraser) std::println(os, "/// with nominal types erased, for after NomErasure");
+        if (holes) std::print(os, "{}", *holes);
+        // With Fallback, a mismatch that Check might still unify goes to Check.
+        std::println(os, "template<bool Fallback>");
         std::println(os,
                      "inline const Def* {}(const Def* type, [[maybe_unused]] const Def* callee, "
                      "[[maybe_unused]] const Def* arg) {{",
@@ -157,13 +174,25 @@ private:
         std::println(os, "    [[maybe_unused]] auto& w = type->world();");
         std::print(os, "{}", body_.str());
         std::println(os, "}}\n");
-        // A phase that retypes an Axm keeps its flags but not its type, which Check compares.
-        return {head.first, head.second, !eraser && emit_holes(os, fn, rule, app, expr)};
+        return {head.first, head.second, holes.has_value()};
+    }
+
+    /// What a mismatch of the term @p terms with @p pat returns.
+    /// Only a collapsible or mutable side gives Check a chance where the structural matcher fails.
+    std::string fail(const Def* pat, std::initializer_list<std::string_view> terms) {
+        if (fallback_.empty()) return "nullptr";
+        if (pat->isa_mut() || pat->isa<Prod>() || pat->isa<Seq>())
+            return std::format("Fallback ? {} : nullptr", fallback_);
+        auto cond = std::string();
+        for (auto term : terms)
+            cond += std::format("{}norm_soft({})", cond.empty() ? "" : " || ", term);
+        return std::format("Fallback && ({}) ? {} : nullptr", cond, fallback_);
     }
 
     /// Like Rule::fire: unifies the lhs, with a fresh Hole per meta variable, with the term by Check::match.
-    /// @returns false if the lhs cannot be rebuilt, which leaves the structural matcher.
-    bool emit_holes(std::ostream& os, const std::string& fn, const Rule* rule, const App* app, const RuleExpr* expr) {
+    /// @returns nothing if the lhs cannot be rebuilt, which leaves the structural matcher.
+    std::optional<std::string>
+    emit_holes(const std::string& fn, const Rule* rule, const App* app, const RuleExpr* expr) {
         bound_.clear();
         body_.str("");
         holes_.clear();
@@ -179,8 +208,9 @@ private:
             line("if ({} != w.lit_tt()) return nullptr; // the guard: `{}`", build(guard), source(expr->guard()));
         line("return {}; // the right-hand side: `{}`", build(rule->rhs()->zonk()), source(expr->rhs()));
         quiet_ = quiet;
-        if (failed_) return false;
+        if (failed_) return {};
 
+        auto os = std::ostringstream();
         std::println(os,
                      "inline const Def* {}_holes(const Def* type, const Def* callee, const Def* arg) {{ // like "
                      "Rule::fire",
@@ -189,7 +219,7 @@ private:
         std::println(os, "    auto own = std::array<Hole*, {}>();", holes_.size());
         std::print(os, "{}", body_.str());
         std::println(os, "}}\n");
-        return true;
+        return os.str();
     }
 
     /// Like `holes` in Rule::fire: a Hole per component of a tuple meta variable of literal arity.
@@ -346,8 +376,8 @@ private:
     void step(const Def* pat, const std::string& def) {
         if (is_meta(pat)) {
             if (auto val = bound(pat))
-                return line("if ({} != {}) return nullptr; // `{}` again, so it must equal its first match", def, *val,
-                            meta_show(pat));
+                return line("if ({} != {}) return {}; // `{}` again, so it must equal its first match", def, *val,
+                            fail(pat, {def, *val}), meta_show(pat));
             auto name = meta_name(pat);
             line("[[maybe_unused]] auto {} = {}; // binds `{}`", name, def, meta_show(pat));
             bound_.emplace(pat);
@@ -364,17 +394,18 @@ private:
         // A phase that retypes an Axm rebuilds it under the same flags, so it is no longer World::annex.
         if (auto axm = pat->isa<Axm>())
             return line(
-                "if (auto axm = {}->isa<Axm>(); !axm || axm->flags() != {}->flags()) return nullptr; // the axiom `{}`",
-                def, build(axm), show(axm));
+                "if (auto axm = {}->isa<Axm>(); !axm || axm->flags() != {}->flags()) return {}; // the axiom `{}`", def,
+                build(axm), fail(pat, {def}), show(axm));
 
         // TODO match up to normalization: e.g. a literal arg may stem from a folded application in the pattern
         if (!mentions_meta(pat))
-            return line("if ({} != {}) return nullptr; // exactly `{}`", def, build(pat), show(pat));
+            return line("if ({} != {}) return {}; // exactly `{}`", def, build(pat), fail(pat, {def}), show(pat));
 
         // Like Matcher: once its meta variables are bound, the pattern is built, so normalization may reshape it.
         if (!mentions_retyped(pat))
             if (auto inst = try_build(pat))
-                return line("if ({} != {}) return nullptr; // `{}`, built from what is bound", def, *inst, show(pat));
+                return line("if ({} != {}) return {}; // `{}`, built from what is bound", def, *inst, fail(pat, {def}),
+                            show(pat));
 
         auto tmp = std::format("d{}", num_tmps_++);
         line("auto {} = {}; // match `{}`", tmp, def, show(pat));
@@ -382,8 +413,8 @@ private:
         // η: a tuple pattern matches any term of its arity by its projections.
         if (auto tuple = pat->isa<Tuple>()) {
             auto n = tuple->num_ops();
-            line("if (Lit::isa({}->arity()) != {}_n) return nullptr; // {} elements, matched by projections", tmp, n,
-                 n);
+            line("if (Lit::isa({}->arity()) != {}_n) return {}; // {} elements, matched by projections", tmp, n,
+                 fail(pat, {tmp}), n);
             for (size_t i = 0; i != n; ++i)
                 push(tuple->op(i), std::format("{}->proj({}, {})", tmp, n, i));
             return;
@@ -401,8 +432,8 @@ private:
                           node, pat->num_ops(), pat->num_ops() == 1 ? "" : "s");
         if (pat->isa<Inj>()) what += std::format(", constructor {}", pat->flags());
         if (pat->isa<Nom>()) what = std::format("the nominal type `{}`", show(pat));
-        line("if ({}->node() != Node::{} || {}->flags() != {} || {}->num_ops() != {}) return nullptr; // {}", tmp,
-             pat->node_name(), tmp, flags, tmp, pat->num_ops(), what);
+        line("if ({}->node() != Node::{} || {}->flags() != {} || {}->num_ops() != {}) return {}; // {}", tmp,
+             pat->node_name(), tmp, flags, tmp, pat->num_ops(), fail(pat, {tmp}), what);
         if (auto app = pat->isa<App>()) {
             push(app->arg(), tmp + "->as<App>()->arg()");
             push(app->callee(), tmp + "->as<App>()->callee()");
@@ -564,6 +595,7 @@ private:
     std::set<std::string> used_;
     DefSet bound_;
     DefVec holes_;
+    std::string fallback_;
     fe::Vector<Task> todo_;
     std::ostringstream body_;
     size_t num_tmps_ = 0;

@@ -103,11 +103,16 @@ public:
     /// Like alpha in Mode::C, but only resolves the Hole%s @p own of @p ptrn, so no Hole of @p term gets inferred.
     /// Also, two *free* but *different* Var%s are **not** α-equivalent.
     static bool match(const Def* ptrn, const Def* term, fe::View<Hole*> own) {
-        if (ptrn == term) return true;
-        auto checker   = Check(ptrn->world());
+        return match(Defs(&ptrn, 1), Defs(&term, 1), own);
+    }
+
+    /// Like match, but unifies each of @p ptrns with the term at the same index in @p terms.
+    static bool match(Defs ptrns, Defs terms, fe::View<Hole*> own) {
+        auto checker   = Check(ptrns.front()->world());
         checker.match_ = true;
         checker.own_   = own;
-        if (!checker.alpha_<C>(ptrn, term)) return false;
+        for (size_t i = 0, e = ptrns.size(); i != e; ++i)
+            if (ptrns[i] != terms[i] && !checker.alpha_<C>(ptrns[i], terms[i])) return false;
         checker.commit();
         return true;
     }

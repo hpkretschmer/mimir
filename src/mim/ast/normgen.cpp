@@ -24,7 +24,8 @@ public:
 };
 
 /// Translates the `norm` rules sharing a name into the C++ normalizer of that name.
-/// Each rule becomes a function that unrolls Rule::fire's Matcher for its lhs.
+/// Each rule becomes a function that matches like Rule::fire, by Check::match, and one that unrolls a structural
+/// matcher.
 class NormGen {
 public:
     /// @p plugins receives every plugin whose annexes the generated code refers to.
@@ -38,7 +39,7 @@ public:
     void emit(std::ostream& os, Sym name, const std::vector<const LetDecl*>& rules, bool registered) {
         registered_ = registered;
         auto norm   = cpp_id(name);
-        auto heads  = std::vector<std::pair<const AnnexInfo*, sub_t>>();
+        auto heads  = std::vector<Head>();
         auto fn     = [&]() { return std::format("{}_{}", norm, heads.size()); };
         for (auto decl : rules) {
             // AST::bootstrap emitted the rule's File, so LetDecl::emit stored the Rule in Decl::def.
@@ -49,9 +50,29 @@ public:
                 heads.emplace_back(emit(os, fn(), name, decl, rule, true));
         }
 
-        auto family = heads.front().first;
-        if (family && (family->subs.empty() || std::ranges::any_of(heads, [&](auto h) { return h.first != family; })))
+        auto family = heads.front().annex;
+        if (family
+            && (family->subs.empty() || std::ranges::any_of(heads, [&](const Head& h) { return h.annex != family; })))
             family = nullptr;
+        // The registered normalizer matches by Check; `_match` is the structural matcher, kept for comparison.
+        emit_dispatch(os, norm + "_match", name, rules, heads, family, false);
+        emit_dispatch(os, norm, name, rules, heads, family, true);
+    }
+
+private:
+    struct Head {
+        const AnnexInfo* annex = nullptr;
+        sub_t sub              = 0;
+        bool holes             = false;
+    };
+
+    void emit_dispatch(std::ostream& os,
+                       const std::string& norm,
+                       Sym name,
+                       const std::vector<const LetDecl*>& rules,
+                       const std::vector<Head>& heads,
+                       const AnnexInfo* family,
+                       bool holes) {
         if (family) std::println(os, "template<{} id>", tag_name(*family));
         std::println(os,
                      "inline const Def* {}([[maybe_unused]] const Def* type, [[maybe_unused]] const Def* callee, "
@@ -66,24 +87,26 @@ public:
         std::println(os, "    struct Leave {{ ~Leave() {{ --depth; }} }} leave;");
         std::println(os, "    ++depth;");
         std::println(os, "#endif");
+        if (holes)
+            std::println(os, "    if (norm_structural()) return {}_match{}(type, callee, arg);", norm,
+                         family ? "<id>" : "");
         for (size_t i = 0, e = heads.size(); i != e; ++i) {
-            auto call = std::format("if (auto res = {}_{}(type, callee, arg)) return res;", norm, i);
-            if (auto [annex, sub] = heads[i]; family && annex == family)
-                std::println(os, "    if constexpr (id == {})\n        {}", sub_name(*family, sub), call);
+            auto call = std::format("if (auto res = {}_{}{}(type, callee, arg)) return res;", cpp_id(name), i,
+                                    holes && heads[i].holes ? "_holes" : "");
+            if (family && heads[i].annex == family)
+                std::println(os, "    if constexpr (id == {})\n        {}", sub_name(*family, heads[i].sub), call);
             else
                 std::println(os, "    {}", call);
         }
         std::println(os, "    return nullptr;\n}}\n");
     }
 
-private:
     /// Stops a cycle that bootstrap cannot see, e.g. through hand-written C++, before it overflows the stack.
     // TODO measure how deep legitimate normalizations nest
     static constexpr unsigned Max_Depth = 1000;
 
     /// @returns the annex and sub-tag that head the lhs of @p rule.
-    std::pair<const AnnexInfo*, sub_t>
-    emit(std::ostream& os, const std::string& fn, Sym name, const LetDecl* decl, const Rule* rule, bool erase) {
+    Head emit(std::ostream& os, const std::string& fn, Sym name, const LetDecl* decl, const Rule* rule, bool erase) {
         names_.clear();
         used_.clear();
         bound_.clear();
@@ -103,12 +126,12 @@ private:
         if (auto [axm, curry, _] = Axm::get(lhs); axm && curry == 0) head = annex(axm);
         if (!head.first) {
             ast_.error().e(expr->lhs()->loc(), "the left-hand side of a `norm` rule must apply an axiom");
-            return {nullptr, 0};
+            return {};
         }
         if (registered_ && head.first->normalizer.sym() != name) {
             ast_.error().e(expr->lhs()->loc(),
                            "the left-hand side of a `norm` rule must apply an axiom normalized by `{}`", name);
-            return {nullptr, 0};
+            return {};
         }
 
         auto app = lhs->as<App>();
@@ -134,7 +157,53 @@ private:
         std::println(os, "    [[maybe_unused]] auto& w = type->world();");
         std::print(os, "{}", body_.str());
         std::println(os, "}}\n");
-        return head;
+        // A phase that retypes an Axm keeps its flags but not its type, which Check compares.
+        return {head.first, head.second, !eraser && emit_holes(os, fn, rule, app, expr)};
+    }
+
+    /// Like Rule::fire: unifies the lhs, with a fresh Hole per meta variable, with the term by Check::match.
+    /// @returns false if the lhs cannot be rebuilt, which leaves the structural matcher.
+    bool emit_holes(std::ostream& os, const std::string& fn, const Rule* rule, const App* app, const RuleExpr* expr) {
+        bound_.clear();
+        body_.str("");
+        holes_.clear();
+        auto quiet = std::exchange(quiet_, true);
+        failed_    = false;
+        if (var_) holes(var_);
+        line("if (!Check::match({{{}, {}, {}}}, {{arg, callee, type}}, own)) return nullptr;", build(app->arg()),
+             build(app->callee()), build(app->type()));
+        line("if (!std::ranges::all_of(own, [](Hole* hole) {{ return hole->is_set(); }})) return nullptr;");
+        for (auto meta : holes_)
+            line("{0} = {0}->zonk();", meta_name(meta));
+        if (auto guard = rule->guard()->zonk(); guard != guard->world().lit_tt())
+            line("if ({} != w.lit_tt()) return nullptr; // the guard: `{}`", build(guard), source(expr->guard()));
+        line("return {}; // the right-hand side: `{}`", build(rule->rhs()->zonk()), source(expr->rhs()));
+        quiet_ = quiet;
+        if (failed_) return false;
+
+        std::println(os,
+                     "inline const Def* {}_holes(const Def* type, const Def* callee, const Def* arg) {{ // like "
+                     "Rule::fire",
+                     fn);
+        std::println(os, "    [[maybe_unused]] auto& w = type->world();");
+        std::println(os, "    auto own = std::array<Hole*, {}>();", holes_.size());
+        std::print(os, "{}", body_.str());
+        std::println(os, "}}\n");
+        return true;
+    }
+
+    /// Like `holes` in Rule::fire: a Hole per component of a tuple meta variable of literal arity.
+    void holes(const Def* meta) {
+        auto type = meta->type();
+        if (auto n = Lit::isa(type->arity()); n && *n > 1 && (type->isa<Sigma>() || type->isa<Arr>())) {
+            for (size_t i = 0, e = size_t(*n); i != e; ++i)
+                holes(meta->proj(e, i));
+            return;
+        }
+        line("[[maybe_unused]] const Def* {} = own[{}] = w.mut_hole({}); // `{}`", meta_name(meta), holes_.size(),
+             build(type), meta_show(meta));
+        holes_.emplace_back(meta);
+        bound_.emplace(meta);
     }
 
     /// Rebuilds @p rule with its nominal types erased.
@@ -393,6 +462,12 @@ private:
                                build(seq->body()));
         } else if (auto extract = def->isa<Extract>()) {
             return std::format("w.extract({}, {})", build(extract->tuple()), build(extract->index()));
+        } else if (auto variant = def->isa<Variant>()) {
+            return std::format("w.variant({{{}}})", build(variant->ops()));
+        } else if (auto inj = def->isa<Inj>()) {
+            return std::format("w.inj({}, {}_u128, {})", build(inj->type()), inj->index(), build(inj->value()));
+        } else if (auto name = def->isa<Name>()) {
+            return std::format("w.name({}, {})", build(name->type()), build(name->op()));
         } else if (auto bot = def->isa<Bot>()) {
             return std::format("w.bot({})", build(bot->type()));
         } else if (auto top = def->isa<Top>()) {
@@ -488,6 +563,7 @@ private:
     DefMap<std::string> names_;
     std::set<std::string> used_;
     DefSet bound_;
+    DefVec holes_;
     fe::Vector<Task> todo_;
     std::ostringstream body_;
     size_t num_tmps_ = 0;

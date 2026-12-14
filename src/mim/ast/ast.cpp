@@ -105,10 +105,25 @@ void AST::bootstrap(Sym plugin, std::ostream& h, std::ostream& norm_h) {
     // The Annex specializations that the generated normalizers instantiate are complete only after autogen.h.
     std::println(norm_h, "#pragma once\n");
     if (!rule_norms.empty()) {
+        std::println(norm_h, "#include <algorithm>");
+        std::println(norm_h, "#include <array>\n");
+        std::println(norm_h, "#include <mim/check.h>");
         std::println(norm_h, "#include <mim/world.h>\n");
         std::println(norm_h, "#include <mim/plug/{}/autogen.h>", plugin);
         for (const auto& target : targets)
             std::println(norm_h, "#include <mim/plug/{}/autogen.h>", target);
+        std::println(norm_h, "\n#ifndef MIM_NORM_STRUCTURAL_DEFINED");
+        std::println(norm_h, "#define MIM_NORM_STRUCTURAL_DEFINED");
+        std::println(norm_h, "#include <cstdlib>");
+        std::println(norm_h, "namespace mim {{");
+        std::println(norm_h,
+                     "// Experiment: `MIM_NORM_STRUCTURAL=1` selects the structural matcher over Check::match.");
+        std::println(norm_h, "inline bool norm_structural() {{");
+        std::println(norm_h, "    static const bool res = std::getenv(\"MIM_NORM_STRUCTURAL\");");
+        std::println(norm_h, "    return res;");
+        std::println(norm_h, "}}");
+        std::println(norm_h, "}} // namespace mim");
+        std::println(norm_h, "#endif");
         std::println(norm_h, "\nnamespace mim::plug::{} {{\n", plugin);
         std::print(norm_h, "{}", norms_os.str());
         std::println(norm_h, "}} // namespace mim::plug::{}", plugin);

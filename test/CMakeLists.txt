@@ -49,6 +49,7 @@ add_mim_test(mim-test
         lexer.cpp
         manifest.cpp
         norm.cpp
+        norm_bench.cpp
         nom.cpp
         tensor.cpp
         test.cpp

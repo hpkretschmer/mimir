@@ -38,10 +38,17 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 // CHECK-NEXT:  if (type != T_) return nullptr;
 // CHECK-NEXT:  return x_; // the right-hand side: `x`
 
+// Like Rule::fire, the registered normalizer unifies the lhs with a Hole per meta variable.
+// CHECK-LABEL: inline const Def* normalize_fam_0_holes(
+// CHECK:       {{\[\[maybe_unused\]\]}} const Def* T_ = own[0] = w.mut_hole(w.type<0>()); // `T`
+// CHECK-NEXT:  {{\[\[maybe_unused\]\]}} const Def* x_ = own[1] = w.mut_hole(T_); // `x`
+// CHECK-NEXT:  if (!Check::match({x_, w.app(w.annex(plug::normgen::fam::a), T_), T_}, {arg, callee, type}, own)) return nullptr;
+
 // CHECK-LABEL: inline const Def* normalize_fam_1(
 // CHECK:       return w.app(w.app(w.annex(plug::normgen::fam::a), T_), x_);
 
-// CHECK-LABEL: template<plug::normgen::fam id>
+// CHECK-LABEL: inline const Def* normalize_fam_match(
+// CHECK:       template<plug::normgen::fam id>
 // CHECK-NEXT:  inline const Def* normalize_fam(
 // CHECK-NEXT:  #ifdef MIM_ENABLE_CHECKS
 // CHECK-NEXT:  static thread_local unsigned depth = 0;
@@ -49,10 +56,11 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 // CHECK-NEXT:  struct Leave { ~Leave() { --depth; } } leave;
 // CHECK-NEXT:  ++depth;
 // CHECK-NEXT:  #endif
+// CHECK-NEXT:  if (norm_structural()) return normalize_fam_match<id>(type, callee, arg);
 // CHECK-NEXT:  if constexpr (id == plug::normgen::fam::a)
-// CHECK-NEXT:  if (auto res = normalize_fam_0(type, callee, arg)) return res;
+// CHECK-NEXT:  if (auto res = normalize_fam_0_holes(type, callee, arg)) return res;
 // CHECK-NEXT:  if constexpr (id == plug::normgen::fam::b)
-// CHECK-NEXT:  if (auto res = normalize_fam_1(type, callee, arg)) return res;
+// CHECK-NEXT:  if (auto res = normalize_fam_1_holes(type, callee, arg)) return res;
 // CHECK-NEXT:  return nullptr;
 
 // The rule over a nominal type requires the Name, whose Nom it finds through its annex.
@@ -76,7 +84,9 @@ norm normalize_snd (a b: Nat): snd (b, a) => a;
 // CHECK-LABEL: inline const Def* normalize_unwrap(
 // CHECK-SAME:  // generated from the `norm` rules `normalize_unwrap` in normgen.mim
 // CHECK:       #endif
-// CHECK-NEXT:  if (auto res = normalize_unwrap_0(type, callee, arg)) return res;
+// CHECK-NEXT:  if (norm_structural()) return normalize_unwrap_match(type, callee, arg);
+// A retyped Axm differs from its annex, so the erased twin keeps the structural matcher.
+// CHECK-NEXT:  if (auto res = normalize_unwrap_0_holes(type, callee, arg)) return res;
 // CHECK-NEXT:  if (auto res = normalize_unwrap_1(type, callee, arg)) return res;
 // CHECK-NEXT:  return nullptr;
 
